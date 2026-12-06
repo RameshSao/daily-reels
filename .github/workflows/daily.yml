@@ -1,0 +1,87 @@
+name: Daily reels
+
+# Makes today's Panchang and Rashifal reels and posts them.
+# This repo is public, so GitHub Actions minutes here are free and unlimited.
+
+on:
+  schedule:
+    # 23:45 UTC = 05:15 IST. Scheduled jobs often start late, so this leaves room.
+    - cron: '45 23 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Date (YYYY-MM-DD). Blank = today in India.'
+        required: false
+        default: ''
+      make_only:
+        description: 'Only make the videos (no upload, no posting). Download them from the run page.'
+        type: boolean
+        default: false
+
+concurrency:
+  group: daily-reels
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Pick the date (India time)
+      id: day
+      run: |
+        D="${{ github.event.inputs.date }}"
+        if [ -z "$D" ]; then D=$(TZ=Asia/Kolkata date +%F); fi
+        test -f "data/$D.json" || { echo "::error::data/$D.json is missing. Run the monthly export in the app repo."; exit 1; }
+        LEFT=$(ls data | awk -v d="$D.json" '$0 >= d' | wc -l)
+        echo "Making reels for $D ($LEFT days of data left)"
+        if [ "$LEFT" -lt 20 ]; then echo "::warning::Only $LEFT days of data left. Run the monthly export in the app repo."; fi
+        echo "date=$D" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Python packages
+      run: pip install requests google-cloud-storage google-api-python-client google-auth-oauthlib imageio-ffmpeg
+
+    - name: Make and upload
+      env:
+        FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+      run: |
+        if [ "${{ github.event.inputs.make_only }}" = "true" ]; then
+          python pipeline.py --date "${{ steps.day.outputs.date }}" --no-upload
+        else
+          python pipeline.py --date "${{ steps.day.outputs.date }}"
+        fi
+
+    - name: Keep the videos for 7 days
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: reels-${{ steps.day.outputs.date }}
+        path: output/*.mp4
+        retention-days: 7
+        if-no-files-found: warn
+
+    - name: Post to Instagram, Facebook, YouTube, X and LinkedIn
+      if: ${{ github.event.inputs.make_only != 'true' }}
+      env:
+        FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        META_ACCESS_TOKEN: ${{ secrets.META_ACCESS_TOKEN }}
+        INSTAGRAM_BUSINESS_ACCOUNT_ID: ${{ secrets.INSTAGRAM_BUSINESS_ACCOUNT_ID }}
+        FACEBOOK_PAGE_ID: ${{ secrets.FACEBOOK_PAGE_ID }}
+        YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+        YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+        YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        BUFFER_ACCESS_TOKEN: ${{ secrets.BUFFER_ACCESS_TOKEN }}
+        BUFFER_TWITTER_CHANNEL_ID: ${{ secrets.BUFFER_TWITTER_CHANNEL_ID }}
+        BUFFER_LINKEDIN_CHANNEL_ID: ${{ secrets.BUFFER_LINKEDIN_CHANNEL_ID }}
+        POST_DATE_OVERRIDE: ${{ steps.day.outputs.date }}
+        POST_GAP_MINUTES: '30'
+      run: python post_today.py

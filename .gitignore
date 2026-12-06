@@ -1,0 +1,12 @@
+# Never commit keys: this repo is public.
+meta_config.json
+client_secrets.json
+credentials*.json
+*.key
+*.pem
+.env
+token*.json
+
+output/
+__pycache__/
+*.pyc
