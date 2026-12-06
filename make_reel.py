@@ -106,11 +106,15 @@ def hi_date(d: dt.date) -> str:
 
 
 def ffmpeg_exe() -> str:
-    exe = shutil.which("ffmpeg")
-    if exe:
-        return exe
-    import imageio_ffmpeg
-    return imageio_ffmpeg.get_ffmpeg_exe()
+    # Prefer the pinned imageio-ffmpeg build so every machine renders the same way.
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        exe = shutil.which("ffmpeg")
+        if exe:
+            return exe
+        sys.exit("ffmpeg not found: pip install imageio-ffmpeg")
 
 
 def browser_exe() -> str:
@@ -495,7 +499,7 @@ def assemble(scenes: list, sc: dict[str, Path], out: Path, music: Path | None) -
         fg = WORK / f"{out.stem}.s{n}.filter.txt"
         fg.write_text(";\n".join(f), encoding="utf-8")
         seg = WORK / f"{out.stem}.s{n}.mp4"
-        args += ["-filter_complex_script", str(fg), "-map", "[vout]",
+        args += ["-/filter_complex", str(fg), "-map", "[vout]",
                  "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-r", str(FPS),
                  "-frames:v", str(round(dur * FPS)), str(seg)]
         res = subprocess.run(args, capture_output=True, text=True)
